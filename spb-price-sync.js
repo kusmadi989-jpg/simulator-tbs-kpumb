@@ -101,9 +101,9 @@
     if(!Array.isArray(rows))throw Error('Periode harga tidak dapat diperiksa.');
     return rows;
   }
-  async function verifiedSPB(start,end){
-    const rows=await api('/rest/v1/spb_records?select=id&spb_date=gte.'+encodeURIComponent(start)+'&spb_date=lte.'+encodeURIComponent(end)+'&status=eq.verified&limit=1');
-    if(!Array.isArray(rows))throw Error('SPB terverifikasi tidak dapat diperiksa.');
+  async function anySPB(start,end){
+    const rows=await api('/rest/v1/spb_records?select=id&spb_date=gte.'+encodeURIComponent(start)+'&spb_date=lte.'+encodeURIComponent(end)+'&limit=1');
+    if(!Array.isArray(rows))throw Error('Transaksi SPB tidak dapat diperiksa.');
     return rows.length>0;
   }
   function success(row,p){
@@ -115,11 +115,12 @@
     if(p.owner!==profile.id)throw Error('Draf tertunda milik akun lain. Gunakan akun yang membuat draf.');
     const existing=await byId(p.body.p_id);
     if(existing){success(existing,p.body);return;}
-    if(p.body.p_date<dayWIB())throw Error('Draf tertunda sudah melewati awal berlaku. Jangan terbitkan mundur; minta peninjauan.');
+    if(p.body.p_end<dayWIB()||(!p.revisionOf&&p.body.p_date<dayWIB()))throw Error('Periode draf tidak berlaku lagi. Jangan terbitkan mundur; minta peninjauan.');
     // Optimistic lock and overlapping-period guard. Same ID is always reused, never a second write.
     if(await latest()!==p.body.p_previous)throw Error('Harga resmi telah berubah. Draf tertunda tidak akan ditimpa; periksa riwayat SIM SPB.');
-    if((await overlap(p.body.p_date,p.body.p_end)).length)throw Error('Periode sudah memiliki harga resmi. Periksa riwayat SIM SPB.');
-    if(await verifiedSPB(p.body.p_date,p.body.p_end))throw Error('Sudah ada SPB terverifikasi pada periode tersebut. Perlu peninjauan khusus.');
+    const periods=await overlap(p.body.p_date,p.body.p_end);
+    if(p.revisionOf ? periods.length!==1||periods[0].id!==p.revisionOf : periods.length!==0)throw Error('Harga periode telah berubah. Periksa riwayat SIM SPB.');
+    if(await anySPB(p.body.p_date,p.body.p_end))throw Error('Sudah ada transaksi SPB pada periode tersebut. Harga lama dipertahankan.');
     let rejected=null;
     try{const result=await api('/rest/v1/rpc/publish_price_period',{method:'POST',body:p.body});if(result!==p.body.p_id)throw Error('ID konfirmasi berbeda. Periksa status sebelum mengulang.');}
     catch(e){rejected=e;}
@@ -154,20 +155,22 @@
     try{
       if(readPending())throw Error('Selesaikan draf tertunda terlebih dahulu.');
       const start=$('spbStart').value,end=$('spbEnd').value,reason=$('spbReason').value.trim(),cats=categories();
-      if(!dateOK(start)||!dateOK(end)||start<dayWIB()||end<start)throw Error('Periode harus valid, mulai hari ini (WIB) atau setelahnya, dan akhir tidak sebelum mulai.');
+      if(!dateOK(start)||!dateOK(end)||end<dayWIB()||end<start)throw Error('Periode harus valid, belum berakhir (WIB), dan akhir tidak sebelum mulai.');
       if(reason.length<5||reason.length>300)throw Error('Isi alasan penetapan 5–300 karakter.');
-      if(!confirm('Terbitkan harga RESMI '+start+' s.d. '+end+'?\n'+KEYS.map((k,i)=>NAMES[i]+': Rp'+money(farmer(cats[k]))+'/kg').join('\n')+'\nHarga ini akan digunakan SIM SPB.'))return;
       setBusy(true);
       const active=await verifyProfile(profile.id);
       const prev=await latest();
       const conflicts=await overlap(start,end);
+      let revision=null;
       if(conflicts.length){
-        const identical=conflicts.find(x=>x.effective_date===start&&x.end_date===end&&canonical(x.categories)===canonical(cats));
-        if(identical){updateStatus('Harga yang sama sudah tercatat resmi untuk periode ini; tidak diterbitkan dua kali.');return;}
-        throw Error('Periode bertumpang tindih dengan harga resmi. Tentukan periode baru atau minta peninjauan pengurus.');
-      }
-      if(await verifiedSPB(start,end))throw Error('Sudah ada SPB terverifikasi dalam periode ini. Harga tidak diterbitkan untuk melindungi riwayat.');
-      p={owner:active.id,body:{p_id:crypto.randomUUID(),p_date:start,p_end:end,p_categories:cats,p_previous:prev,p_reason:reason}};
+        if(conflicts.length!==1||conflicts[0].effective_date!==start||conflicts[0].end_date!==end)throw Error('Periode bertumpang tindih sebagian dengan harga resmi. Tentukan periode yang sama persis atau periode baru.');
+        revision=conflicts[0];
+        if(canonical(revision.categories)===canonical(cats)){updateStatus('Harga yang sama sudah tercatat resmi untuk periode ini; tidak diterbitkan dua kali.');return;}
+      }else if(start<dayWIB())throw Error('Harga baru harus mulai hari ini (WIB) atau setelahnya.');
+      if(await anySPB(start,end))throw Error('Sudah ada transaksi SPB dalam periode ini. Harga lama dipertahankan.');
+      const heading=revision?'REVISI harga resmi: harga sebelumnya akan digantikan, dan sejarah revisi disimpan.':'Terbitkan harga RESMI';
+      if(!confirm(heading+' '+start+' s.d. '+end+'?\n'+KEYS.map((k,i)=>NAMES[i]+(revision?': Rp'+money(farmer(revision.categories[k]))+' → ':': ')+'Rp'+money(farmer(cats[k]))+'/kg').join('\n')+'\nHarga ini akan digunakan SIM SPB.'))return;
+      p={owner:active.id,revisionOf:revision?.id||null,body:{p_id:crypto.randomUUID(),p_date:start,p_end:end,p_categories:cats,p_previous:prev,p_reason:reason}};
       if(readPending())throw Error('Draf lain muncul di perangkat ini. Periksa draf tertunda terlebih dahulu.');
       writePending(p);
       await retry(p);
