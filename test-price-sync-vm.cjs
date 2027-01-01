@@ -22,7 +22,7 @@ function fixture({role='super_admin',status='active',loseAck=false,unreadable=fa
  }
  if(p==='/rest/v1/rpc/publish_price_period'){
  const body=JSON.parse(opts.body);writes.push(body);
- if(!rows.find(x=>x.id===body.p_id))rows.push({id:body.p_id,effective_date:body.p_date,end_date:body.p_end,categories:body.p_categories,reason:body.p_reason,approved_by:uid});
+ if(!rows.find(x=>x.id===body.p_id)){const i=rows.findIndex(x=>x.effective_date===body.p_date&&x.end_date===body.p_end);if(i>=0)rows.splice(i,1);rows.push({id:body.p_id,effective_date:body.p_date,end_date:body.p_end,categories:body.p_categories,reason:body.p_reason,approved_by:uid});}
  if(unreadable)blocked=true;
  if(loseAck)throw Error('simulated loss');
  return reply(body.p_id);
@@ -37,10 +37,11 @@ function fixture({role='super_admin',status='active',loseAck=false,unreadable=fa
 }
 (async()=>{
  let f=fixture();await f.inputs();assert.equal(f.e('spbFinal').disabled,true);await f.login();assert.equal(f.e('spbPassword').value,'');assert.equal(f.e('spbFinal').disabled,false);await f.publish();assert.match(f.e('spbState').textContent,/BERHASIL TERSINKRON/);assert.equal(f.writes.length,1);assert.deepEqual(KEYS.map(k=>{const c=f.writes[0].p_categories[k];return[c.factory,c.deduction,c.adjustment_type,c.adjustment_value]}),[[3484,304,'deduct',304],[3275,95,'deduct',95],[3156,-24,'add',24],[3156,-24,'add',24]]);assert.equal(f.ls.size,0);await f.publish();assert.equal(f.writes.length,1);assert.match(f.e('spbState').textContent,/sudah tercatat/);console.log('PASS admin, sinergi 4 kategori, satu harga, readback, duplikasi periode');
+ f.e('spbUniform').value='3185';await f.e('spbUniformApply').dispatchEvent({type:'click'});await f.publish();assert.match(f.e('spbState').textContent,/BERHASIL TERSINKRON/);assert.equal(f.writes.length,2);assert.equal(f.rows.length,1);assert.equal(f.rows[0].categories.market20.deduction,-29);console.log('PASS revisi periode sama menggantikan harga sebelumnya, ID baru');
  for(const props of [{role:'field_user'},{status:'inactive'}]){f=fixture(props);await f.inputs();await f.login();assert.equal(f.e('spbFinal').disabled,true);await f.publish();assert.equal(f.writes.length,0);}console.log('PASS field user dan admin nonaktif tidak dapat menerbitkan');
  f=fixture({loseAck:true});await f.inputs();await f.login();await f.publish();assert.match(f.e('spbState').textContent,/BERHASIL TERSINKRON/);assert.equal(f.writes.length,1);console.log('PASS respons hilang; baca balik ID tepat');
  f=fixture({unreadable:true});await f.inputs();await f.login();await f.publish();assert.equal(f.writes.length,1);assert.equal(f.e('spbFinal').disabled,true);assert.ok(f.ls.get('kpumb-official-price-pending-v1'));assert.ok(![...f.ls.values()].join().includes('TEST_SESSION'));f.release();await f.check();assert.match(f.e('spbState').textContent,/BERHASIL TERSINKRON/);assert.equal(f.writes.length,1);console.log('PASS koneksi baca balik terputus; ID tertunda dikonfirmasi tanpa tulis ulang');
- f=fixture({verified:true});await f.inputs();await f.login();await f.publish();assert.match(f.e('spbState').textContent,/SPB terverifikasi/);assert.equal(f.writes.length,0);console.log('PASS periode dengan SPB terverifikasi dilindungi');
+ f=fixture({verified:true});await f.inputs();await f.login();await f.publish();assert.match(f.e('spbState').textContent,/transaksi SPB/);assert.equal(f.writes.length,0);console.log('PASS periode dengan SPB terverifikasi dilindungi');
  f=fixture();await f.inputs();await f.login();f.e('f11').value='3140';await f.publish();assert.match(f.e('spbState').textContent,/Mitra Swadaya/);assert.equal(f.writes.length,0);console.log('PASS harga swadaya yang tidak sama ditolak');
  f=fixture({initial:[{id:'old',effective_date:'2000-01-01',end_date:'2099-01-01',categories:{}}]});await f.inputs();await f.login();await f.publish();assert.match(f.e('spbState').textContent,/bertumpang tindih/);assert.equal(f.writes.length,0);console.log('PASS periode tumpang tindih ditolak');
  f=fixture();await f.inputs();await f.login();f.e('spbStart').value='2026-01-01';await f.publish();assert.match(f.e('spbState').textContent,/hari ini/);assert.equal(f.writes.length,0);console.log('PASS harga berlaku mundur ditolak');
