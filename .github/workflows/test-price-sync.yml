@@ -1,0 +1,23 @@
+name: Uji sinkron harga TBS-SPB (isolated)
+on:
+  push:
+    branches: [sinkron-harga-spb]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/sinkron-harga-spb'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check spb-price-sync.js && node --check sw.js && node test-price-sync-vm.cjs
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node test-price-sync.cjs
