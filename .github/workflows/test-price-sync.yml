@@ -1,13 +1,13 @@
 name: Uji sinkron harga TBS-SPB (isolated)
 on:
   push:
-    branches: [sinkron-harga-spb]
+    branches: [revisi-harga-spb]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
-    if: github.ref == 'refs/heads/sinkron-harga-spb'
+    if: github.ref == 'refs/heads/revisi-harga-spb'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
